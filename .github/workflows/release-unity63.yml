@@ -1,0 +1,71 @@
+name: Release (Unity 6.3 scene-handle fix)
+
+# Builds every UnityExplorer flavour from this branch and publishes them as a
+# GitHub Release on this fork. Upstream's dotnet.yml only uploads workflow
+# artifacts, which expire and need a login to download, so this adds a real
+# release.
+
+on:
+  push:
+    branches: [unity-6.3-scene-handle]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to publish (default: v4.13.6-unity6.3-fix.<run number>)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    if: "!contains(github.event.head_commit.message, '-noci')"
+
+    steps:
+      - name: Checkout (with UniverseLib submodule)
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Setup dotnet
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: |
+            6.x
+            8.x
+
+      - name: Build every flavour
+        run: ./build.ps1
+
+      - name: Check the fixed flavour actually built
+        run: |
+          Get-ChildItem Release -Filter *.zip | Select-Object Length, Name | Format-Table -AutoSize
+          $target = 'Release/UnityExplorer.MelonLoader.IL2CPP.CoreCLR.zip'
+          if (-not (Test-Path $target)) { throw "$target missing - the flavour this fix targets did not build" }
+
+      - name: Resolve tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $tag = $env:INPUT_TAG
+          if ([string]::IsNullOrWhiteSpace($tag)) { $tag = "v4.13.6-unity6.3-fix.${{ github.run_number }}" }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "tag = $tag"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          $assets = (Get-ChildItem Release -Filter *.zip).FullName
+          Write-Host "publishing $($assets.Count) asset(s) as $env:TAG"
+          gh release create $env:TAG $assets --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "UnityExplorer 4.13.6 + Unity 6.3 fix ($env:TAG)" --notes-file .github/RELEASE_NOTES_unity63.md --latest
+
+      - name: Upload artifacts too
+        uses: actions/upload-artifact@v7
+        with:
+          name: UnityExplorer-all-flavours
+          path: ./Release/*.zip
